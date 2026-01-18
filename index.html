@@ -1,0 +1,133 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <title>Arduino Teams Monitor 2026</title>
+    <link rel="icon" href="data:,">
+    <style>
+        body { font-family: 'Segoe UI', sans-serif; background: #121212; color: #eee; padding: 20px; display: flex; flex-direction: column; align-items: center; }
+        .box { background: #1e1e1e; padding: 25px; border-radius: 10px; width: 100%; max-width: 600px; box-shadow: 0 4px 20px rgba(0,0,0,0.6); }
+        h2 { color: #464EB8; margin: 0 0 20px 0; }
+        input, button { padding: 12px; margin: 5px 0; border-radius: 6px; border: 1px solid #444; width: 100%; box-sizing: border-box; font-size: 14px; }
+        input { background: #2c2c2c; color: #fff; outline: none; }
+        button { background: #464EB8; color: white; font-weight: bold; cursor: pointer; border: none; }
+        button:hover { background: #3b429f; }
+        #terminal { background: #000; color: #00ff00; height: 300px; overflow-y: auto; padding: 15px; border: 1px solid #333; margin-top: 10px; font-family: 'Courier New', monospace; text-align: left; }
+    </style>
+</head>
+<body>
+
+    <div class="box">
+        <h2>Arduino Teams Terminal</h2>
+        
+        <label style="font-size: 12px; color: #888;">TEAMS WORKFLOW URL</label>
+        <input type="text" id="teamsUrl" placeholder="https://prod-...">
+
+        <button id="connectBtn">CONNECT TO ARDUINO</button>
+        
+        <div id="terminal">System: Ready. Paste Workflow URL and Connect.</div>
+        
+        <div style="display: flex; gap: 10px; margin-top: 15px;">
+            <input type="text" id="cmd" placeholder="Send command to Arduino...">
+            <button id="sendBtn" style="width: 100px; background: #28a745;">SEND</button>
+        </div>
+    </div>
+
+    <script>
+        let port, writer;
+        const terminal = document.getElementById('terminal');
+
+        function log(msg, color = "#00ff00") {
+            const time = new Date().toLocaleTimeString();
+            terminal.innerHTML += `<div style="color:${color}"><span style="color:#666">[${time}]</span> > ${msg}</div>`;
+            terminal.scrollTop = terminal.scrollHeight;
+        }
+
+        // TEAMS NOTIFICATION FUNCTION
+        async function triggerAlert(message) {
+            const url = document.getElementById('teamsUrl').value.trim();
+            if (!url) return log("ERROR: Enter Teams Workflow URL!", "red");
+
+            log("Sending to Microsoft Teams...", "yellow");
+
+            // Teams requires a specific JSON structure (MessageCard or AdaptiveCard)
+            const payload = {
+                "type": "message",
+                "attachments": [{
+                    "contentType": "application/vnd.microsoft.card.adaptive",
+                    "content": {
+                        "type": "AdaptiveCard",
+                        "body": [{
+                            "type": "TextBlock",
+                            "text": "🚨 **Arduino Alert Received**",
+                            "weight": "Bolder",
+                            "size": "Medium"
+                        }, {
+                            "type": "TextBlock",
+                            "text": message,
+                            "wrap": true
+                        }],
+                        "$schema": "http://adaptivecards.io/schemas/adaptive-card.json",
+                        "version": "1.4"
+                    }
+                }]
+            };
+
+            try {
+                const response = await fetch(url, { 
+                    method: 'POST', 
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify(payload)
+                });
+
+                if (response.ok) {
+                    log("SUCCESS: Teams Notified!", "#0f0");
+                } else {
+                    log(`TEAMS ERROR: ${response.status}`, "orange");
+                }
+            } catch (e) {
+                log(`NETWORK FAIL: ${e.message}`, "red");
+            }
+        }
+
+        // SEND COMMAND (To Arduino)
+        document.getElementById('sendBtn').onclick = async () => {
+            const val = document.getElementById('cmd').value;
+            if (!writer) return log("ERROR: Not connected!", "red");
+            try {
+                const encoder = new TextEncoder();
+                await writer.write(encoder.encode(val + "\n"));
+                log(`SENT: ${val}`, "#fff");
+                document.getElementById('cmd').value = "";
+            } catch (e) { log(`WRITE ERROR: ${e.message}`, "red"); }
+        };
+
+        // CONNECT & READ
+        document.getElementById('connectBtn').onclick = async () => {
+            try {
+                port = await navigator.serial.requestPort();
+                await port.open({ baudRate: 9600 });
+                document.getElementById('connectBtn').disabled = true;
+                log("SERIAL CONNECTION ESTABLISHED", "#fff");
+
+                writer = port.writable.getWriter();
+                const textDecoder = new TextDecoderStream();
+                port.readable.pipeTo(textDecoder.writable);
+                const reader = textDecoder.readable.getReader();
+
+                while (true) {
+                    const { value, done } = await reader.read();
+                    if (done) break;
+                    if (value) {
+                        const msg = value.trim();
+                        log(msg, "#00ff00");
+                        if (msg.toUpperCase().includes("ALERT")) {
+                            triggerAlert(msg);
+                        }
+                    }
+                }
+            } catch (e) { log(`SERIAL ERROR: ${e.message}`, "red"); }
+        };
+    </script>
+</body>
+</html>
